@@ -29,7 +29,7 @@ CORS(app, supports_credentials=True)
 
 # ─── DATABASE ───
 def get_db():
-    return sqlite3.connect("database.db")
+    return sqlite3.connect("database2.db")
 
 def init_db():
     conn = get_db()
@@ -40,7 +40,8 @@ def init_db():
     CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         email TEXT UNIQUE,
-        password TEXT
+        password TEXT,
+        first_name TEXT
     )
     """)
 
@@ -58,7 +59,6 @@ def init_db():
 
     conn.commit()
     conn.close()
-
 init_db()
 
 # ─── AUTH ───
