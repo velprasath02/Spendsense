@@ -3,6 +3,7 @@ from flask_cors import CORS
 from flask_session import Session
 import sqlite3
 from flask import send_from_directory
+import os
 
 
 
@@ -203,6 +204,6 @@ def delete_expense(id):
 
 # ─── RUN ───
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run()
     
     
