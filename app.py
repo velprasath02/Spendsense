@@ -66,27 +66,50 @@ init_db()
 @app.route("/api/auth/signup", methods=["POST"])
 def signup():
     data = request.json
+
     email = data.get("email")
     password = data.get("password")
     first = data.get("first")
 
-    conn = get_db()
-    cur = conn.cursor()
+    # 🔒 Basic validation
+    if not email or not password or not first:
+        return jsonify({"error": "All fields are required"}), 400
 
-    # 🔍 check manually
-    existing = cur.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+    try:
+        conn = get_db()
+        cur = conn.cursor()
 
-    if existing:
-        return jsonify({"error": "Email already registered"}), 400
+        # 🔍 Check if user already exists
+        existing = cur.execute(
+            "SELECT id FROM users WHERE email=?",
+            (email,)
+        ).fetchone()
 
-    cur.execute(
-        "INSERT INTO users (email, password, first_name) VALUES (?,?,?)",
-        (email, password, first)
-    )
+        if existing:
+            return jsonify({"error": "Email already registered"}), 400
 
-    conn.commit()
+        # ✅ Insert new user
+        cur.execute(
+            "INSERT INTO users (email, password, first_name) VALUES (?, ?, ?)",
+            (email, password, first)
+        )
 
-    return jsonify({"message": "User created"})
+        conn.commit()
+
+        # 🔥 Auto login
+        session["user_id"] = cur.lastrowid
+
+        return jsonify({
+            "message": "User created",
+            "first_name": first
+        })
+
+    except Exception as e:
+        print("Signup Error:", e)  # for debugging logs
+        return jsonify({"error": "Something went wrong"}), 500
+
+    finally:
+        conn.close()
 
 
 @app.route("/api/auth/login", methods=["POST"])

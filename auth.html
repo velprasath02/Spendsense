@@ -458,7 +458,10 @@
                     })
                 });
                 const data = await res.json();
-                if (res.ok) { window.location.href = '/'; }
+                if (res.ok) {
+                    localStorage.setItem("username", first); // save name
+                    window.location.href = '/';
+                }
                 else { showErr('signupErr', '❌ ' + data.error); }
             } catch (e) { showErr('signupErr', '❌ Network error. Try again.'); }
             finally { setLoading('signupBtn', false); }
