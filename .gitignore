@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+
+# Flask session
+flask_session/
+
+# Database (optional)
+database.db
+
+# Env
+.env
+
+# OS
+.DS_Store
+Thumbs.db
