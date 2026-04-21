@@ -68,19 +68,25 @@ def signup():
     data = request.json
     email = data.get("email")
     password = data.get("password")
-    first = data.get("first")  
-    if not email or not password:
-        return jsonify({"error": "Missing fields"}), 400
+    first = data.get("first")
 
     conn = get_db()
     cur = conn.cursor()
 
-    try:
-        cur.execute("INSERT INTO users (email, password) VALUES (?,?)", (email, password))
-        conn.commit()
-        return jsonify({"message": "User created"})
-    except:
-        return jsonify({"error": "User already exists"}), 400
+    # 🔍 check manually
+    existing = cur.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+
+    if existing:
+        return jsonify({"error": "Email already registered"}), 400
+
+    cur.execute(
+        "INSERT INTO users (email, password, first_name) VALUES (?,?,?)",
+        (email, password, first)
+    )
+
+    conn.commit()
+
+    return jsonify({"message": "User created"})
 
 
 @app.route("/api/auth/login", methods=["POST"])
