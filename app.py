@@ -1,9 +1,9 @@
 from flask import Flask, request, jsonify, session
 from flask_cors import CORS
-from flask_session import Session
 import sqlite3
 from flask import send_from_directory
 import os
+import shutil
 from werkzeug.security import generate_password_hash, check_password_hash
 
 app = Flask(__name__, static_folder='.', static_url_path='')
@@ -20,14 +20,23 @@ def auth():
 
 # ─── CONFIG ───
 app.secret_key = "supersecretkey"
-app.config["SESSION_TYPE"] = "filesystem"
 
-Session(app)
 CORS(app, supports_credentials=True)
 
 # ─── DATABASE ───
+DB_PATH = "database2.db"
+TEMP_DB_PATH = "/tmp/database2.db"
+
 def get_db():
-    conn = sqlite3.connect("database2.db")
+    # If running in Vercel environment (where /tmp is writable and the root directory is read-only)
+    if os.environ.get("VERCEL") or os.environ.get("NOW_REGION"):
+        if not os.path.exists(TEMP_DB_PATH):
+            if os.path.exists(DB_PATH):
+                shutil.copy(DB_PATH, TEMP_DB_PATH)
+        conn = sqlite3.connect(TEMP_DB_PATH)
+    else:
+        conn = sqlite3.connect(DB_PATH)
+        
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
