@@ -677,3 +677,22 @@ function showToast(msg) {
 window.addEventListener('DOMContentLoaded', () => {
   loadUserProfileAndSettings();
 });
+
+
+// ── MOBILE LAYOUT TOGGLES ────────────────────────────
+function toggleSidebar() {
+  const sidebar = document.getElementById("appSidebar");
+  const overlay = document.getElementById("sidebarOverlay");
+  if (sidebar) sidebar.classList.toggle("active");
+  if (overlay) overlay.classList.toggle("active");
+}
+
+function handleNavClick(btn, view) {
+  switchTab(btn, view);
+  
+  // Close the drawer overlay automatically on mobile
+  const sidebar = document.getElementById("appSidebar");
+  const overlay = document.getElementById("sidebarOverlay");
+  if (sidebar) sidebar.classList.remove("active");
+  if (overlay) overlay.classList.remove("active");
+}
