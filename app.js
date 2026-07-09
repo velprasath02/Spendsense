@@ -1,20 +1,23 @@
 // ═══════════════════════════════════════════════════
-//  SPENDSENSE — app.js (Enhanced AI & Alerts)
+//  SPENDSENSE — app.js (API Integration & Settings Sync)
 // ═══════════════════════════════════════════════════
 
 let expenses = [];
-let budgets = JSON.parse(localStorage.getItem('ss3_bud')) || {};
-let salary = parseFloat(localStorage.getItem('ss3_sal')) || 0;
+let budgets = {};
+let salary = 0;
 let lastMilestone = parseInt(localStorage.getItem('ss3_mile')) || 0;
 let currentFilter = "month";
+let userProfile = null;
+
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 let currentMonthIndex = new Date().getMonth();
+
 function getAvailableMonths() {
   const set = new Set();
   expenses.forEach(e => {
     set.add(new Date(e.date).getMonth());
   });
-  return Array.from(set);
+  return Array.from(set).sort((a, b) => a - b);
 }
 
 function setFilter(type) {
@@ -23,7 +26,19 @@ function setFilter(type) {
   document.querySelectorAll(".filter-type button")
     .forEach(b => b.classList.remove("active"));
 
-  event.target.classList.add("active");
+  const btnMap = {
+    day: "btnFilterDay",
+    week: "btnFilterWeek",
+    month: "btnFilterMonth"
+  };
+  
+  const activeBtn = document.getElementById(btnMap[type]);
+  if (activeBtn) activeBtn.classList.add("active");
+
+  const monthNav = document.getElementById("monthNav");
+  if (monthNav) {
+    monthNav.style.display = type === "month" ? "flex" : "none";
+  }
 
   renderCharts();
 }
@@ -33,7 +48,11 @@ function changeMonth(step) {
   if (!available.length) return;
 
   let idx = available.indexOf(currentMonthIndex);
-  if (idx === -1) idx = 0;
+  if (idx === -1) {
+    // If current month is not available, default to the latest available month
+    currentMonthIndex = available[available.length - 1];
+    idx = available.length - 1;
+  }
 
   idx += step;
 
@@ -42,35 +61,92 @@ function changeMonth(step) {
 
   currentMonthIndex = available[idx];
 
-  document.getElementById("currentMonth").textContent =
-    months[currentMonthIndex];
-
+  document.getElementById("currentMonth").textContent = months[currentMonthIndex];
   renderCharts();
 }
 
-async function loadExpenses() {
-  const res = await fetch("/api/expenses", {
-    credentials: "include"
-  });
+// ── USER PROFILE & DATA INITIALIZATION ────────────────
+async function loadUserProfileAndSettings() {
+  try {
+    const res = await fetch("/api/auth/me", { credentials: "include" });
+    if (res.status === 401) {
+      window.location.href = "/auth";
+      return;
+    }
+    
+    if (!res.ok) {
+      throw new Error("Failed to load user profile");
+    }
 
-  if (res.status === 401) {
-    // 🔥 redirect to login
-    window.location.href = "/auth";
-    return;
+    userProfile = await res.json();
+    
+    // Bind profile metadata to DOM
+    const fullName = `${userProfile.first_name} ${userProfile.last_name || ""}`.trim();
+    document.getElementById("profileName").textContent = fullName;
+    document.getElementById("profileEmail").textContent = userProfile.email;
+    
+    // Dynamic avatar from initials
+    const initials = (userProfile.first_name[0] + (userProfile.last_name ? userProfile.last_name[0] : "")).toUpperCase();
+    document.getElementById("userAvatar").textContent = initials;
+    
+    // Set local state salary
+    salary = parseFloat(userProfile.salary) || 0;
+    document.getElementById('salIn').value = salary > 0 ? salary : "";
+
+    // Sync database configurations
+    await loadBudgets();
+    await loadExpenses();
+
+  } catch (err) {
+    console.error("Initialization Error:", err);
+    showToast("❌ Session error. Redirecting...");
+    setTimeout(() => { window.location.href = "/auth"; }, 1500);
   }
+}
 
-  expenses = await res.json();
-  renderAll();
+async function loadBudgets() {
+  try {
+    const res = await fetch("/api/budgets", { credentials: "include" });
+    if (res.ok) {
+      budgets = await res.json();
+      // Bind budgets to budgeting inputs
+      Object.entries(budgets).forEach(([cat, val]) => {
+        const el = document.getElementById('b_' + cat);
+        if (el) el.value = val;
+      });
+    }
+  } catch (err) {
+    console.error("Load Budgets Error:", err);
+  }
+}
+
+async function loadExpenses() {
+  try {
+    const res = await fetch("/api/expenses", { credentials: "include" });
+    if (res.status === 401) {
+      window.location.href = "/auth";
+      return;
+    }
+    expenses = await res.json();
+    
+    // Initialize Month switcher with current month name
+    document.getElementById("currentMonth").textContent = months[currentMonthIndex];
+    
+    renderAll();
+  } catch (err) {
+    console.error("Load Expenses Error:", err);
+    showToast("❌ Failed to load expense database");
+  }
 }
 
 // ── CATEGORY CONFIG ───────────────────────────────
 const CATS = {
-  Food: { emoji: '🍔', color: '#ef4444' },
+  Food: { emoji: '🍔', color: '#10b981' },
   Transport: { emoji: '🚗', color: '#3b82f6' },
-  Shopping: { emoji: '🛍️', color: '#ec4899' },
+  Shopping: { emoji: '🛍️', color: '#f43f5e' },
   Bills: { emoji: '💡', color: '#f59e0b' },
   Entertainment: { emoji: '🎬', color: '#8b5cf6' },
-  Health: { emoji: '💊', color: '#10b981' },
+  Health: { emoji: '💊', color: '#06b6d4' },
   Education: { emoji: '📚', color: '#6366f1' },
   Other: { emoji: '📦', color: '#64748b' },
 };
@@ -94,7 +170,6 @@ function detectCat(name) {
   return 'Other';
 }
 
-// ── NAME INPUT HANDLER ────────────────────────────
 function onNameInput(val) {
   const cat = detectCat(val);
   const select = document.getElementById('eCat');
@@ -108,6 +183,7 @@ function switchTab(btn, view) {
   document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   document.querySelectorAll('.view-panel').forEach(v => v.style.display = 'none');
+  
   const targetView = document.getElementById('view-' + view);
   if (targetView) {
     targetView.style.display = 'block';
@@ -128,85 +204,150 @@ async function addExpense() {
   if (!amount || amount <= 0) return showToast('⚠️ Enter a valid amount');
   if (!date) return showToast('⚠️ Select a date');
 
-  await fetch("/api/expenses", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify({ name, amount, date, category: cat })
-  });
+  try {
+    const res = await fetch("/api/expenses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ name, amount, date, category: cat })
+    });
 
-  loadExpenses();
-  renderAll();
-
-  // Reset form
-  document.getElementById('eName').value = '';
-  document.getElementById('eAmt').value = '';
-  document.getElementById('eDate').valueAsDate = new Date();
-  document.getElementById('eCat').value = 'Food';
-
-  showToast(`✅ Added "${name}" — ${fmt(amount)}`);
+    if (res.ok) {
+      showToast(`✅ Added "${name}" — ${fmt(amount)}`);
+      // Reset form
+      document.getElementById('eName').value = '';
+      document.getElementById('eAmt').value = '';
+      document.getElementById('eDate').valueAsDate = new Date();
+      document.getElementById('eCat').value = 'Food';
+      
+      await loadExpenses();
+    } else {
+      showToast('❌ Failed to add expense');
+    }
+  } catch (err) {
+    showToast('❌ Network error adding expense');
+  }
 }
 
-// ── DELETE ────────────────────────────────────────
+async function handleAddExpense() {
+  await addExpense();
+  toggleAddModal();
+}
+
+// ── DELETE EXPENSE ──────────────────────────────────
 async function deleteExpense(id) {
-  await fetch(`/api/expenses/${id}`, { method: "DELETE" });
-  loadExpenses();
-  save();
-  renderAll();
-  showToast('🗑 Removed');
+  try {
+    const res = await fetch(`/api/expenses/${id}`, { 
+      method: "DELETE",
+      credentials: "include"
+    });
+    if (res.ok) {
+      showToast('🗑 Transaction removed');
+      await loadExpenses();
+    } else {
+      showToast('❌ Failed to delete transaction');
+    }
+  } catch (err) {
+    showToast('❌ Network error deleting transaction');
+  }
 }
 
-
-// ── CLEAR ALL ─────────────────────────────────────
+// ── CLEAR ALL EXPENSES ──────────────────────────────
 async function clearAll() {
   if (!confirm('Delete ALL expenses? This cannot be undone.')) return;
 
   try {
-    await fetch("/api/expenses/clear", {
+    const res = await fetch("/api/expenses/clear", {
       method: "DELETE",
       credentials: "include"
     });
 
-    expenses = [];
-    renderAll();
-
-    showToast('🗑 All cleared');
-
+    if (res.ok) {
+      expenses = [];
+      renderAll();
+      showToast('🗑 All cleared');
+    } else {
+      showToast('❌ Failed to clear database');
+    }
   } catch (err) {
     console.error(err);
     showToast('❌ Failed to clear data');
   }
 }
 
-// ── SALARY ────────────────────────────────────────
-function setSalary() {
+// ── SALARY CONTROL ──────────────────────────────────
+async function setSalary() {
   const v = parseFloat(document.getElementById('salIn').value);
-  if (!v || v <= 0) return showToast('⚠️ Enter a valid salary');
-  salary = v;
-  lastMilestone = 0;
-  localStorage.removeItem('ss3_mile');
-  save();
-  renderAll();
-  showToast(`💼 Salary set to ${fmt(v)}`);
+  if (isNaN(v) || v <= 0) return showToast('⚠️ Enter a valid salary');
+  
+  try {
+    const res = await fetch("/api/user/salary", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ salary: v })
+    });
+    
+    if (res.ok) {
+      salary = v;
+      lastMilestone = 0;
+      localStorage.removeItem('ss3_mile');
+      renderAll();
+      showToast(`💼 Salary set to ${fmt(v)}`);
+    } else {
+      const data = await res.json();
+      showToast(`❌ ${data.error || "Failed to update salary"}`);
+    }
+  } catch (err) {
+    showToast('❌ Network error. Try again.');
+  }
 }
 
-// ── BUDGET ────────────────────────────────────────
-function setBudget(cat, val) {
+// ── BUDGET CONTROL ──────────────────────────────────
+async function setBudget(cat, val) {
   const v = parseFloat(val) || 0;
-  if (v > 0) budgets[cat] = v; else delete budgets[cat];
-  save();
-  renderBudgetProgress();
+  
+  try {
+    const res = await fetch("/api/budgets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ category: cat, amount: v })
+    });
+    
+    if (res.ok) {
+      if (v > 0) {
+        budgets[cat] = v;
+      } else {
+        delete budgets[cat];
+      }
+      renderBudgetProgress();
+      showToast(`🎯 Budget saved for ${cat}`);
+    } else {
+      showToast("❌ Failed to save budget limit");
+    }
+  } catch (err) {
+    showToast("❌ Network error saving budget");
+  }
 }
 
-// ── SAVE ──────────────────────────────────────────
-function save() {
-  localStorage.setItem('ss3_exp', JSON.stringify(expenses));
-  localStorage.setItem('ss3_bud', JSON.stringify(budgets));
-  localStorage.setItem('ss3_sal', salary);
+// ── LOGOUT SESSION ──────────────────────────────────
+async function logout() {
+  try {
+    const res = await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "include"
+    });
+    if (res.ok) {
+      window.location.href = "/auth";
+    }
+  } catch (err) {
+    showToast("❌ Logout failed");
+  }
 }
 
-// ── HELPERS ───────────────────────────────────────
-function fmt(n) { return '₹' + Number(n).toLocaleString('en-IN'); }
+// ── FORMATTERS & CALCULATORS ──────────────────────────
+function fmt(n) { return '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 }); }
 function fmtD(d) { return new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }); }
 
 function catTotals(expList) {
@@ -244,7 +385,7 @@ function monthlyBreakdown() {
   return r;
 }
 
-// ── RENDER ALL ────────────────────────────────────
+// ── CORE RENDERING PIPELINE ───────────────────────────
 function renderAll() {
   renderSummary();
   renderTxList();
@@ -254,7 +395,7 @@ function renderAll() {
   if (typeof renderCharts === 'function') renderCharts();
 }
 
-// ── SUMMARY KPIs ──────────────────────────────────
+// ── SUMMARY STATS ────────────────────────────────────
 function renderSummary() {
   const total = expenses.reduce((s, e) => s + e.amount, 0);
   const now = new Date();
@@ -270,29 +411,28 @@ function renderSummary() {
 
   document.getElementById('stTotal').textContent = fmt(total);
   document.getElementById('stMonth').textContent = fmt(monthTotal);
-  document.getElementById('stTop').textContent = top ? `${CATS[top[0]]?.emoji} ${top[0]}` : '—';
+  document.getElementById('stTop').textContent = top ? `${CATS[top[0]]?.emoji || '📦'} ${top[0]}` : '—';
   document.getElementById('hSaved').textContent = fmt(rem);
 
-  // Update greeting based on time
-  const name = localStorage.getItem("username") || "";
-
+  // Time-sensitive Greetings
+  const name = userProfile ? userProfile.first_name : "User";
   const hour = new Date().getHours();
   const greeting =
     hour < 12 ? "Good Morning" :
       hour < 18 ? "Good Afternoon" :
         "Good Evening";
 
-  document.getElementById("greeting").textContent =
-    `${greeting}, ${name}`;
+  document.getElementById("greeting").textContent = `${greeting}, ${name}`;
 }
 
-// ── TRANSACTION LIST ──────────────────────────────
+// ── TRANSACTION LISTS ───────────────────────────────
 function renderTxList() {
   const el = document.getElementById('txList');
   if (!expenses.length) {
-    el.innerHTML = '<div class="empty-state" style="text-align:center; padding: 2rem; color: var(--text-muted);"><p>No transactions yet</p></div>';
+    el.innerHTML = '<div class="empty-state"><p>No transactions yet</p></div>';
     return;
   }
+  
   el.innerHTML = expenses.slice(0, 30).map(e => {
     const c = CATS[e.category] || CATS.Other;
     return `<div class="tx-item">
@@ -300,23 +440,21 @@ function renderTxList() {
           <div class="tx-name">${c.emoji} ${e.name}</div>
           <div class="tx-meta">${e.category} · ${fmtD(e.date)}</div>
       </div>
-      <div style="display:flex; align-items:center; gap:1rem;">
+      <div style="display:flex; align-items:center; gap:0.75rem;">
         <span class="tx-amt">${fmt(e.amount)}</span>
-        <button onclick="deleteExpense(${e.id})" style="background:none; border:none; color:var(--danger); cursor:pointer; font-size:1.2rem;">✕</button>
+        <button class="btn-tx-del" onclick="deleteExpense(${e.id})">✕</button>
       </div>
     </div>`;
   }).join('');
 }
 
-// ── SALARY UI ────────────────────────────────────
+// ── SALARY & ALERTS PIPELINE ─────────────────────────
 function renderSalaryUI() {
   if (!salary) {
     document.getElementById('hPct').textContent = '0%';
     document.getElementById('spsFill').style.width = '0%';
     return;
   }
-
-  document.getElementById('salIn').value = salary;
 
   const now = new Date();
   const monthTotal = expenses.filter(e => {
@@ -330,21 +468,19 @@ function renderSalaryUI() {
   const fill = document.getElementById('spsFill');
   fill.style.width = `${pct}%`;
 
-  // Color logic for progress bar
-  if (pct >= 100) fill.style.backgroundColor = 'var(--danger)';
-  else if (pct >= 80) fill.style.backgroundColor = 'var(--warning)';
-  else fill.style.backgroundColor = 'var(--primary)';
+  if (pct >= 100) fill.style.background = 'var(--danger)';
+  else if (pct >= 80) fill.style.background = 'var(--warning)';
+  else fill.style.background = 'linear-gradient(90deg, var(--primary) 0%, var(--secondary) 100%)';
 
   checkMilestones(parseFloat(pct));
 }
 
-// ── SALARY MILESTONE ALERTS ───────────────────────
 function checkMilestones(pct) {
   const levels = [
-    { t: 100, icon: '🚨', title: 'Budget Exceeded!', msg: `You've spent 100% of your salary. Time to stop! Please spend wisely and review your expenses.`, bar: 'red-bar' },
-    { t: 90, icon: '⚠️', title: '90% Salary Spent', msg: `Only 10% of your salary remains. Warning: You are very close to your limit. Spend wisely!`, bar: 'red-bar' },
-    { t: 70, icon: '⚡', title: '70% Salary Spent', msg: `You've crossed 70% of your monthly salary. It's time to be cautious with your spending.`, bar: 'amber-bar' },
-    { t: 50, icon: '💡', title: 'Halfway Point', msg: `You've spent 50% of your monthly salary. Keep an eye on your remaining balance.`, bar: 'amber-bar' },
+    { t: 100, icon: '🚨', title: 'Salary Exceeded!', msg: `You've spent 100% of your monthly salary limit. Please stop unnecessary expenses!`, bar: 'red-bar' },
+    { t: 90, icon: '⚠️', title: '90% Salary Spent', msg: `Caution: Only 10% of your monthly income remains. Plan your next transactions wisely.`, bar: 'red-bar' },
+    { t: 70, icon: '⚡', title: '70% Salary Spent', msg: `You have utilized 70% of your monthly salary. Time to review your budget list.`, bar: 'amber-bar' },
+    { t: 50, icon: '💡', title: 'Halfway Spent', msg: `You have crossed 50% of your monthly income. Keep up the check!`, bar: 'amber-bar' },
   ];
   for (const lvl of levels) {
     if (pct >= lvl.t && lastMilestone < lvl.t) {
@@ -362,9 +498,8 @@ function showMilestone(m) {
   document.getElementById('mpTitle').textContent = m.title;
   document.getElementById('mpMsg').textContent = m.msg;
   el.style.display = 'block';
-  // Add a class for styling based on severity
   el.className = 'milestone-popup ' + (m.t >= 90 ? 'danger-alert' : 'warning-alert');
-  setTimeout(() => { el.style.display = 'none'; }, 10000);
+  setTimeout(() => { el.style.display = 'none'; }, 9000);
 }
 
 // ── TREND ANALYSIS ────────────────────────────────
@@ -379,7 +514,7 @@ function renderTrendAnalysis() {
   const active = cats.filter(c => (curr[c] || 0) > 0 || (prev[c] || 0) > 0);
 
   if (!active.length) {
-    container.innerHTML = '<p style="grid-column: 1/-1; text-align:center; padding: 1rem; color:var(--text-muted);">Add expenses to see AI spending analysis.</p>';
+    container.innerHTML = '<div class="empty-state" style="grid-column: 1/-1;"><p>Add expenses to see spending analytics</p></div>';
     return;
   }
 
@@ -415,19 +550,19 @@ function renderTrendAnalysis() {
       </div>
       <div class="tc-amt">${cAmt > 0 ? fmt(cAmt) : '—'}</div>
       <div class="tc-diff ${diffCls}">${diffTxt}</div>
-      ${cAmt > pAmt && pAmt > 0 ? `<div style="font-size:0.7rem; color:var(--danger); font-weight:700; margin-top:0.25rem;">⚠️ High Spending Alert</div>` : ''}
+      ${cAmt > pAmt && pAmt > 0 ? `<div style="font-size:0.7rem; color:#fda4af; font-weight:700; margin-top:0.35rem;">⚠️ Spending Spike</div>` : ''}
     </div>`;
   }).join('');
 }
 
-// ── BUDGET PROGRESS ───────────────────────────────
+// ── BUDGETS PROGRESS GRID ────────────────────────────
 function renderBudgetProgress() {
   const el = document.getElementById('budgProg');
   const ct = catTotals();
   const entries = Object.entries(budgets).filter(([, v]) => v > 0);
 
   if (!entries.length) {
-    el.innerHTML = '<p style="text-align:center; padding: 2rem; color:var(--text-muted);">Set budget limits to track progress.</p>';
+    el.innerHTML = '<div class="empty-state"><p>Set category budgets in the form to track threshold status.</p></div>';
     return;
   }
 
@@ -436,11 +571,15 @@ function renderBudgetProgress() {
     const raw = (spent / budget) * 100;
     const disp = Math.min(raw, 100).toFixed(0);
     const cls = raw >= 100 ? 'danger' : raw >= 80 ? 'warn' : '';
-    const status = raw >= 100
-      ? `🔴 Exceeded by ${fmt(spent - budget)}`
-      : raw >= 80
-        ? `⚠️ ${fmt(budget - spent)} left`
-        : `✅ ${fmt(budget - spent)} left`;
+    
+    let status = '';
+    if (raw >= 100) {
+      status = `<span style="color:#fda4af;">🔴 Limit crossed by ${fmt(spent - budget)}</span>`;
+    } else if (raw >= 80) {
+      status = `<span style="color:#fde047;">⚠️ Alert: ${fmt(budget - spent)} left</span>`;
+    } else {
+      status = `<span style="color:#6ee7b7;">✅ Safe: ${fmt(budget - spent)} left</span>`;
+    }
     const emoji = CATS[cat]?.emoji || '📦';
 
     return `<div class="bp-item">
@@ -451,15 +590,18 @@ function renderBudgetProgress() {
       <div class="bp-track">
         <div class="bp-fill ${cls}" style="width:${disp}%"></div>
       </div>
-      <div style="font-size:0.8rem; font-weight:600; margin-top:0.25rem;">${status}</div>
+      <div class="bp-status">${status}</div>
     </div>`;
   }).join('');
 }
 
-// ── ANALYTICS PANEL ───────────────────────────────
+// ── INSIGHTS & ANALYTICS VIEWS ─────────────────────────
 function renderAnalytics() {
   const el = document.getElementById('insightsList');
-  if (expenses.length < 2) { el.innerHTML = '<p style="text-align:center; padding: 2rem; color:var(--text-muted);">Add more expenses to generate insights.</p>'; return; }
+  if (expenses.length < 2) { 
+    el.innerHTML = '<div class="empty-state"><p>Add more expenses to generate AI financial insights.</p></div>'; 
+    return; 
+  }
 
   const total = expenses.reduce((s, e) => s + e.amount, 0);
   const ct = catTotals();
@@ -468,7 +610,10 @@ function renderAnalytics() {
 
   if (sorted[0]) {
     const [cat, amt] = sorted[0];
-    ins.push({ i: '🏆', t: `<strong>${cat}</strong> is your highest spend — ${fmt(amt)} (${((amt / total) * 100).toFixed(0)}% of total)` });
+    ins.push({ 
+      i: '🏆', 
+      t: `Your primary expense category is <strong>${cat}</strong>, accounting for <strong>${fmt(amt)}</strong> (${((amt / total) * 100).toFixed(0)}% of your total spending).` 
+    });
   }
 
   const bd = monthlyBreakdown();
@@ -479,68 +624,56 @@ function renderAnalytics() {
     const pT = Object.values(bd[pk]).reduce((a, b) => a + b, 0);
     if (pT > 0) {
       const chg = ((cT - pT) / pT * 100).toFixed(0);
-      const dir = cT > pT ? '↑' : '↓';
-      ins.push({ i: '📅', t: `This month you're spending <strong>${dir} ${Math.abs(chg)}%</strong> ${cT > pT ? 'more' : 'less'} compared to last month` });
+      const dir = cT > pT ? 'increased by' : 'decreased by';
+      const color = cT > pT ? '#fda4af' : '#6ee7b7';
+      ins.push({ 
+        i: cT > pT ? '📈' : '📉', 
+        t: `Your total spending this month has <strong style="color:${color};">${dir} ${Math.abs(chg)}%</strong> compared to the previous calendar month.` 
+      });
     }
   }
 
   const avg = (total / expenses.length).toFixed(0);
-  ins.push({ i: '📊', t: `Average spend per transaction: <strong>${fmt(avg)}</strong>` });
+  ins.push({ 
+    i: '📊', 
+    t: `Your average transaction size across all registered records stands at <strong>${fmt(avg)}</strong>.` 
+  });
+
+  if (salary > 0) {
+    const monthExpNow = expenses.filter(e => {
+      const d = new Date(e.date);
+      const today = new Date();
+      return d.getMonth() === today.getMonth() && d.getFullYear() === today.getFullYear();
+    }).reduce((s,e) => s + e.amount, 0);
+
+    if (monthExpNow > salary) {
+      ins.push({ i: '🚨', t: '<strong>Overspending Warning</strong>: Your current month\'s expenses exceed your registered income. We advise deferring non-essential purchases.' });
+    } else if (monthExpNow > salary * 0.75) {
+      ins.push({ i: '⚠️', t: '<strong>Budget Alert</strong>: You have consumed over 75% of your registered income. Consider monitoring your active shopping and bills.' });
+    } else {
+      ins.push({ i: '✨', t: '<strong>Healthy Status</strong>: Your spending velocity is well below your monthly income. Great job managing your wallet!' });
+    }
+  }
 
   el.innerHTML = ins.map(i => `
-    <div style="display:flex; gap:1rem; padding:1rem; background:var(--bg-app); border-radius:var(--radius-md); margin-bottom:0.75rem;">
-        <span style="font-size:1.5rem;">${i.i}</span>
-        <span style="font-size:0.95rem; color:var(--text-main);">${i.t}</span>
+    <div class="insight-card">
+        <div class="insight-icon">${i.i}</div>
+        <div class="insight-text">${i.t}</div>
     </div>
   `).join('');
-  if (salary > 0) {
-  const total = expenses.reduce((s,e)=>s+e.amount,0);
-
-  if (total > salary) {
-    ins.push({i:"🚨", t:"You are overspending. Reduce unnecessary expenses."});
-  } else if (total > salary*0.7) {
-    ins.push({i:"⚠️", t:"You have used 70% of salary. Be careful."});
-  } else {
-    ins.push({i:"💡", t:"Great! You are managing money well."});
-  }
-}
 }
 
-// ── TOAST ─────────────────────────────────────────
+// ── TOAST ALERTS ─────────────────────────────────────
 let toastT;
 function showToast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg;
   t.style.display = 'block';
-  t.style.position = 'fixed';
-  t.style.bottom = '2rem';
-  t.style.right = '2rem';
-  t.style.background = 'var(--text-main)';
-  t.style.color = 'white';
-  t.style.padding = '0.75rem 1.5rem';
-  t.style.borderRadius = 'var(--radius-md)';
-  t.style.zIndex = '9999';
   clearTimeout(toastT);
-  toastT = setTimeout(() => { t.style.display = 'none'; }, 2500);
+  toastT = setTimeout(() => { t.style.display = 'none'; }, 2800);
 }
 
-// ── INIT ──────────────────────────────────────────
-document.addEventListener('DOMContentLoaded', () => {
-  document.getElementById('eDate').valueAsDate = new Date();
-  Object.entries(budgets).forEach(([cat, val]) => {
-    const el = document.getElementById('b_' + cat);
-    if (el) el.value = val;
-  });
-  if (salary) document.getElementById('salIn').value = salary;
-  renderAll();
+// ── MOUNT HANDLERS ───────────────────────────────────
+window.addEventListener('DOMContentLoaded', () => {
+  loadUserProfileAndSettings();
 });
-
-
-const login = document.getElementsByClassName("login")[0];
-login.addEventListener("click", () => {
-
-  window.location.href = "auth.html"
-})
-window.onload = () => {
-  loadExpenses();
-};
